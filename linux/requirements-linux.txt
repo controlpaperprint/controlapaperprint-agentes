@@ -1,0 +1,7 @@
+# Dependências do agente Linux (o binário é gerado pelo PyInstaller; o cliente não precisa de pip)
+# Versões fixas: o build é reproduzível e o Dependabot avisa quando sair correção.
+pyinstaller==6.22.3
+requests==2.34.2
+urllib3==2.8.0
+cryptography==50.0.2
+pypdf==7.2.0

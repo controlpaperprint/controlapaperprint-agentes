@@ -1,0 +1,105 @@
+# Control Paper - agente Linux (.deb e .rpm)
+# Gerado pelo build_linux.sh (que define VERSAO e ARQ). Não precisa rodar à mão.
+name: controlpaper
+arch: ${ARQ}
+platform: linux
+version: ${VERSAO}
+release: 1
+section: utils
+priority: optional
+maintainer: Control Paper <suporte@controlpaper.com.br>
+vendor: Control Paper
+homepage: https://app.controlpaper.com.br
+license: Proprietary
+description: |
+  Agente Control Paper para Linux: controle de impressão por usuário, cota,
+  política de cores e leitura de contadores por SNMP.
+  Funciona como estação (cada usuário entra com o login do Control Paper) ou
+  como servidor de impressão CUPS (as filas compartilhadas ficam sob controle).
+
+depends:
+  - ghostscript
+overrides:
+  deb:
+    depends:
+      - cups-daemon | cups
+      - cups-client
+      - ghostscript
+      - gpgv | gpgv2
+      - python3
+      - python3-tk
+    recommends:
+      - python3-gi
+      - gir1.2-ayatanaappindicator3-0.1
+      - libnotify-bin
+  rpm:
+    depends:
+      - cups
+      - cups-client
+      - ghostscript
+      - gnupg2
+      - python3
+      - python3-tkinter
+    recommends:
+      - python3-gobject
+      - libayatana-appindicator-gtk3
+      - libnotify
+
+contents:
+  # programa (PyInstaller, pasta única: inicia rápido e funciona com ProtectSystem=strict)
+  - src: ../dist/controlpaper/
+    dst: /opt/controlpaper/
+    type: tree
+    file_info:
+      mode: 0755
+  - src: /opt/controlpaper/controlpaper
+    dst: /usr/bin/controlpaper
+    type: symlink
+  # app da sessão (Python do sistema, como o usuário logado)
+  - src: ../sessao/controlpaper-sessao
+    dst: /usr/bin/controlpaper-sessao
+    file_info:
+      mode: 0755
+  # systemd
+  - src: ./systemd/controlpaper.service
+    dst: /usr/lib/systemd/system/controlpaper.service
+    file_info: {mode: 0644}
+  - src: ./systemd/controlpaper-atualizar.path
+    dst: /usr/lib/systemd/system/controlpaper-atualizar.path
+    file_info: {mode: 0644}
+  - src: ./systemd/controlpaper-atualizar.service
+    dst: /usr/lib/systemd/system/controlpaper-atualizar.service
+    file_info: {mode: 0644}
+  # área de trabalho
+  - src: ./desktop/controlpaper-sessao.desktop
+    dst: /etc/xdg/autostart/controlpaper-sessao.desktop
+    type: config
+    file_info: {mode: 0644}
+  - src: ./desktop/controlpaper.desktop
+    dst: /usr/share/applications/controlpaper.desktop
+    file_info: {mode: 0644}
+  - src: ./controlpaper.png
+    dst: /usr/share/controlpaper/controlpaper.png
+    file_info: {mode: 0644}
+  # chave PÚBLICA que confere as atualizações (a privada fica só no GitHub Secrets)
+  - src: ./controlpaper-pacotes.gpg
+    dst: /usr/share/controlpaper/controlpaper-pacotes.gpg
+    file_info: {mode: 0644}
+  - src: ./LICENCA.txt
+    dst: /usr/share/doc/controlpaper/LICENCA.txt
+    file_info: {mode: 0644}
+
+scripts:
+  preinstall: ./scripts/preinstall.sh
+  postinstall: ./scripts/postinstall.sh
+  preremove: ./scripts/preremove.sh
+  postremove: ./scripts/postremove.sh
+
+rpm:
+  summary: Agente Control Paper para Linux (controle de impressão)
+  group: Applications/System
+  compression: zstd
+  signature:
+    key_file: ${NFPM_RPM_KEY_FILE}
+deb:
+  compression: xz

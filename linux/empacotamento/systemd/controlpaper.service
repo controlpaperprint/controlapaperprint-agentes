@@ -1,0 +1,53 @@
+[Unit]
+Description=Control Paper - agente de controle de impressão
+Documentation=https://app.controlpaper.com.br
+After=network-online.target cups.service cups.socket
+Wants=network-online.target
+Wants=cups.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+ExecStart=/opt/controlpaper/controlpaper servico
+Restart=always
+RestartSec=5
+User=controlpaper
+Group=controlpaper
+# lp: ler os arquivos da fila do CUPS (/var/spool/cups, root:lp 0640)
+SupplementaryGroups=lp
+StateDirectory=controlpaper
+StateDirectoryMode=0700
+LogsDirectory=controlpaper
+LogsDirectoryMode=0750
+RuntimeDirectory=controlpaper
+# 0755: o app da sessão de cada usuário precisa alcançar o socket (o kernel diz quem é cada um)
+RuntimeDirectoryMode=0755
+UMask=0077
+Environment=PYTHONUNBUFFERED=1 LANG=C.UTF-8
+
+# ---- endurecimento (o agente não precisa de nenhum privilégio de root)
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

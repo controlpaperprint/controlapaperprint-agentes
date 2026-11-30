@@ -1,0 +1,73 @@
+CONTRATO DE LICENÇA DE USO DE SOFTWARE - CONTROLPAPER
+
+Leia atentamente antes de instalar. Ao clicar em "Concordo" e prosseguir com a
+instalação, você (o "Usuário" ou "Cliente") aceita integralmente os termos
+abaixo.
+
+1. OBJETO
+Este contrato regula o uso do software ControlPaper ("Software"), sistema de
+controle e gestão de impressões, incluindo o agente instalado neste
+computador e sua comunicação com os servidores do fornecedor.
+
+2. LICENÇA DE USO
+2.1. É concedida ao Cliente uma licença não exclusiva, intransferível e
+revogável de uso do Software, condicionada à validade da chave de licença
+informada durante a instalação.
+2.2. O Cliente não pode copiar, modificar, descompilar, fazer engenharia
+reversa do Software, nem redistribuí-lo a terceiros sem autorização por
+escrito do fornecedor.
+2.3. A licença é vinculada à empresa/organização titular da chave informada
+na instalação, podendo ser instalada no número de máquinas contratado.
+
+3. FUNCIONAMENTO E COLETA DE DADOS
+3.1. O Software monitora a fila de impressão do sistema operacional e, para
+cada documento impresso, registra: nome do documento, número de páginas,
+nome da impressora utilizada, data e hora, endereço IP local e externo,
+domínio/rede do computador e, quando disponível, localização aproximada
+associada ao endereço IP externo.
+3.2. Para liberar a impressão, o Software identifica o usuário responsável
+por meio de autenticação (usuário e senha) fornecida pelo Cliente ou por seu
+departamento de TI, e pode manter essa credencial armazenada localmente, de
+forma criptografada, exclusivamente para permitir a liberação automática de
+impressões futuras neste computador.
+3.3. Os dados coletados são utilizados para fins de controle de cotas de
+impressão, auditoria e relatórios gerenciais dentro da organização do
+Cliente, conforme a Lei Geral de Proteção de Dados (Lei nº 13.709/2018 -
+LGPD) e demais legislações aplicáveis.
+3.4. É responsabilidade do Cliente informar seus colaboradores sobre a
+existência deste monitoramento, nos termos exigidos pela legislação
+trabalhista e de proteção de dados vigente.
+
+4. PROPRIEDADE INTELECTUAL
+Todos os direitos de propriedade intelectual sobre o Software, incluindo
+código-fonte, marca, layout e documentação, pertencem exclusivamente ao
+fornecedor. Nenhuma disposição deste contrato transfere tais direitos ao
+Cliente.
+
+5. SUPORTE E ATUALIZAÇÕES
+O fornecedor poderá disponibilizar atualizações do Software periodicamente,
+sem obrigação de aviso prévio, visando correção de falhas, melhorias de
+segurança ou novas funcionalidades.
+
+6. LIMITAÇÃO DE RESPONSABILIDADE
+6.1. O Software é fornecido "no estado em que se encontra" ("as is"), sem
+garantias de qualquer natureza, expressas ou implícitas, incluindo mas não
+se limitando a garantias de adequação a um propósito específico.
+6.2. O fornecedor não se responsabiliza por perdas de dados, interrupções de
+impressão, indisponibilidade temporária do serviço ou danos indiretos
+decorrentes do uso ou da impossibilidade de uso do Software.
+
+7. VIGÊNCIA E RESCISÃO
+7.1. Este contrato vigora enquanto durar a licença contratada. O não
+pagamento ou o vencimento da licença pode resultar na suspensão automática
+do funcionamento do Software.
+7.2. O Cliente pode desinstalar o Software a qualquer momento pelo painel de
+programas do Windows.
+
+8. FORO
+Fica eleito o foro da comarca sede do fornecedor para dirimir quaisquer
+controvérsias oriundas deste contrato, com renúncia a qualquer outro, por
+mais privilegiado que seja.
+
+Ao prosseguir com a instalação, o Usuário declara ter lido, compreendido e
+aceito integralmente os termos acima.

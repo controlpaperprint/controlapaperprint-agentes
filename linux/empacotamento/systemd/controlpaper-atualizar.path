@@ -1,0 +1,9 @@
+[Unit]
+Description=Control Paper - espera pedido de atualização conferido pelo agente
+
+[Path]
+PathExists=/var/lib/controlpaper/atualizacao/pedido.json
+Unit=controlpaper-atualizar.service
+
+[Install]
+WantedBy=multi-user.target

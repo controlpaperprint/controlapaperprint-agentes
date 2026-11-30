@@ -1,0 +1,10 @@
+[Unit]
+Description=Control Paper - instala a atualização (só pacote com SHA-256 e assinatura GPG válidos)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/controlpaper/controlpaper instalar-atualizacao
+TimeoutStartSec=1200
+# root aqui é necessário para o apt/dnf; o programa confere tudo de novo antes de instalar
+PrivateTmp=yes

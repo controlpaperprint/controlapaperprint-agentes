@@ -1,0 +1,372 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+"""
+Control Paper - app da sessão do usuário (bandeja, login, avisos).
+
+Roda com o Python do sistema, como o usuário logado (abre sozinho no login
+gráfico pelo /etc/xdg/autostart). Não fala com a internet: só com o serviço
+local pelo socket /run/controlpaper/sessao.sock. O serviço sabe quem é o
+usuário pelo próprio kernel, então este app não consegue agir em nome de outro.
+
+  controlpaper-sessao            fica rodando (bandeja + avisos + telas de login)
+  controlpaper-sessao --janela   abre a janela de ações (usado pelo menu de aplicativos)
+"""
+import os
+import sys
+import json
+import time
+import queue
+import socket
+import shutil
+import threading
+import subprocess
+
+SOCKET = os.environ.get("CP_SOCKET_SESSAO", "/run/controlpaper/sessao.sock")
+ICONE = "/usr/share/controlpaper/controlpaper.png"
+AZUL = "#0067c0"
+
+try:
+    import tkinter as tk
+    from tkinter import ttk, messagebox
+    TEM_TK = True
+except Exception:
+    TEM_TK = False
+
+
+# ============================================================================ conexão com o serviço
+class Conexao:
+    def __init__(self, ao_evento):
+        self.ao_evento = ao_evento
+        self.sock = None
+        self.trava = threading.Lock()
+        self.respostas = {}
+        self.ref = 0
+        self.ligado = threading.Event()
+
+    def manter(self):
+        while True:
+            try:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.connect(SOCKET)
+                self.sock = s
+                self.ligado.set()
+                self._ler(s)
+            except OSError:
+                pass
+            self.ligado.clear()
+            self.sock = None
+            time.sleep(5)
+
+    def _ler(self, s):
+        buffer = b""
+        while True:
+            bloco = s.recv(65536)
+            if not bloco:
+                return
+            buffer += bloco
+            while b"\n" in buffer:
+                linha, buffer = buffer.split(b"\n", 1)
+                try:
+                    msg = json.loads(linha)
+                except ValueError:
+                    continue
+                if "evento" in msg:
+                    self.ao_evento(msg)
+                elif "ref" in msg and msg["ref"] in self.respostas:
+                    self.respostas[msg["ref"]].put(msg)
+
+    def enviar(self, objeto):
+        with self.trava:
+            if not self.sock:
+                raise OSError("serviço do Control Paper não está rodando")
+            self.sock.sendall((json.dumps(objeto, ensure_ascii=False) + "\n").encode("utf-8"))
+
+    def pedir(self, op, tempo=60, **dados):
+        with self.trava:
+            self.ref += 1
+            ref = self.ref
+        fila = queue.Queue()
+        self.respostas[ref] = fila
+        try:
+            self.enviar(dict(op=op, ref=ref, **dados))
+            return fila.get(timeout=tempo)
+        except (OSError, queue.Empty) as e:
+            return {"ok": False, "erro": str(e) or "sem resposta do serviço"}
+        finally:
+            self.respostas.pop(ref, None)
+
+
+# ============================================================================ avisos
+def notificar(mensagem, sucesso=True):
+    if shutil.which("notify-send"):
+        subprocess.Popen(["notify-send", "-a", "Control Paper", "-u", "normal" if sucesso else "critical",
+                          "-i", ICONE if os.path.exists(ICONE) else ("dialog-information" if sucesso else "dialog-error"),
+                          "Control Paper", mensagem], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        print(("OK: " if sucesso else "ERRO: ") + mensagem, file=sys.stderr)
+
+
+# ============================================================================ telas (Tk)
+class Telas:
+    """Todas as janelas rodam numa única thread do Tk (o Tk não aceita várias)."""
+
+    def __init__(self, conexao):
+        self.conexao = conexao
+        self.pedidos = queue.Queue()
+        self.root = None
+
+    def iniciar(self):
+        self.root = tk.Tk()
+        self.root.withdraw()
+        try:
+            if os.path.exists(ICONE):
+                self._icone = tk.PhotoImage(file=ICONE)
+                self.root.iconphoto(True, self._icone)
+        except Exception:
+            pass
+        self.root.after(200, self._atender)
+
+    def _atender(self):
+        try:
+            while True:
+                funcao, args = self.pedidos.get_nowait()
+                try:
+                    funcao(*args)
+                except Exception as e:
+                    print(f"tela: {e}", file=sys.stderr)
+        except queue.Empty:
+            pass
+        self.root.after(200, self._atender)
+
+    def agendar(self, funcao, *args):
+        self.pedidos.put((funcao, args))
+
+    def _janela(self, titulo, largura, altura):
+        j = tk.Toplevel(self.root)
+        j.title(titulo)
+        j.resizable(False, False)
+        j.attributes("-topmost", True)
+        x = (j.winfo_screenwidth() - largura) // 2
+        y = (j.winfo_screenheight() - altura) // 2
+        j.geometry(f"{largura}x{altura}+{x}+{y}")
+        j.configure(bg="white")
+        cab = tk.Frame(j, bg=AZUL, height=56)
+        cab.pack(fill="x")
+        tk.Label(cab, text="Control Paper", bg=AZUL, fg="white", font=("Sans", 15, "bold")).pack(pady=12)
+        return j
+
+    def _campos_login(self, j, texto, botao, ao_confirmar, ao_cancelar):
+        corpo = tk.Frame(j, bg="white")
+        corpo.pack(fill="both", expand=True, padx=24, pady=14)
+        tk.Label(corpo, text=texto, bg="white", fg="#333", wraplength=330, justify="left").pack(anchor="w", pady=(0, 10))
+        tk.Label(corpo, text="E-mail", bg="white", fg="#555", font=("Sans", 9, "bold")).pack(anchor="w")
+        email = tk.Entry(corpo, width=40)
+        email.pack(fill="x", pady=(0, 8), ipady=4)
+        tk.Label(corpo, text="Senha", bg="white", fg="#555", font=("Sans", 9, "bold")).pack(anchor="w")
+        senha = tk.Entry(corpo, width=40, show="•")
+        senha.pack(fill="x", pady=(0, 12), ipady=4)
+        botoes = tk.Frame(corpo, bg="white")
+        botoes.pack(fill="x")
+
+        def confirmar(*_):
+            if not email.get().strip() or not senha.get():
+                messagebox.showwarning("Control Paper", "Preencha o e-mail e a senha.", parent=j)
+                return
+            ao_confirmar(email.get().strip(), senha.get())
+
+        tk.Button(botoes, text=botao, bg=AZUL, fg="white", activebackground="#004e8c", relief="flat",
+                  command=confirmar, padx=14, pady=6).pack(side="left")
+        tk.Button(botoes, text="Cancelar", relief="flat", command=ao_cancelar, padx=14, pady=6).pack(side="left", padx=8)
+        senha.bind("<Return>", confirmar)
+        j.protocol("WM_DELETE_WINDOW", ao_cancelar)
+        j.after(150, email.focus_force)
+        return email, senha
+
+    # ---- pedido de login de um trabalho (vem do serviço)
+    def login_trabalho(self, evento):
+        j = self._janela("Control Paper - Liberação de Impressão", 400, 380)
+        respondeu = {"v": False}
+
+        def responder(**dados):
+            if respondeu["v"]:
+                return
+            respondeu["v"] = True
+            try:
+                self.conexao.enviar(dict(op="resposta", id=evento["id"], **dados))
+            except OSError:
+                pass
+            j.destroy()
+
+        texto = "Informe seu usuário e senha do Control Paper para liberar a impressão."
+        if evento.get("mensagem"):
+            texto = f"{evento['mensagem']}\n\n{texto}"
+        self._campos_login(j, texto, "LIBERAR IMPRESSÃO",
+                           lambda e, s: responder(email=e, senha=s), lambda: responder(cancelar=True))
+        doc = str(evento.get("documento") or "")
+        tk.Label(j, text=f"Doc: {doc[:32]}{'…' if len(doc) > 32 else ''}\nImpressora: {evento.get('impressora')} | "
+                         f"Páginas: {evento.get('paginas')}", bg="white", fg="#7f8c8d", font=("Sans", 8)).pack(side="bottom", pady=8)
+
+    # ---- ações da bandeja
+    def login_manual(self):
+        j = self._janela("Control Paper - Login", 400, 330)
+
+        def ok(e, s):
+            r = self.conexao.pedir("login", email=e, senha=s)
+            if r.get("ok"):
+                j.destroy()
+                notificar(r.get("mensagem") or "Login realizado.", True)
+            else:
+                messagebox.showerror("Acesso negado", r.get("mensagem") or r.get("erro") or "Falha no login.", parent=j)
+
+        self._campos_login(j, "Faça login para imprimir sem precisar digitar a senha a cada impressão.", "ENTRAR", ok, j.destroy)
+
+    def confirmar_credenciais(self, titulo, texto, op, **extra):
+        j = self._janela(titulo, 400, 340)
+
+        def ok(e, s):
+            r = self.conexao.pedir(op, email=e, senha=s, **extra)
+            if r.get("ok"):
+                j.destroy()
+                notificar(r.get("mensagem") or "Feito.", True)
+            else:
+                messagebox.showerror("Acesso negado", r.get("mensagem") or r.get("erro") or "Não autorizado.", parent=j)
+
+        self._campos_login(j, texto, "CONFIRMAR", ok, j.destroy)
+
+    def detalhes(self):
+        r = self.conexao.pedir("historico")
+        j = self._janela("Control Paper - Últimas impressões", 560, 380)
+        tabela = ttk.Treeview(j, columns=("quando", "doc", "pag", "res"), show="headings", height=10)
+        for col, titulo, larg in (("quando", "Data/Hora", 130), ("doc", "Documento", 220), ("pag", "Pág.", 50), ("res", "Situação", 140)):
+            tabela.heading(col, text=titulo)
+            tabela.column(col, width=larg)
+        tabela.pack(fill="both", expand=True, padx=12, pady=12)
+        for item in r.get("itens") or []:
+            quando = str(item.get("timestamp", ""))[:16].replace("T", " ")
+            tabela.insert("", "end", values=(quando, item.get("doc_name"), item.get("paginas"), item.get("resultado")))
+
+    def sobre(self):
+        r = self.conexao.pedir("sobre")
+        j = self._janela("Sobre o Control Paper", 420, 360)
+        grade = tk.Frame(j, bg="white")
+        grade.pack(padx=20, pady=14, fill="x")
+        for i, (rotulo, valor) in enumerate(r.get("itens") or [["Serviço", r.get("erro") or "sem resposta"]]):
+            tk.Label(grade, text=rotulo + ":", bg="white", font=("Sans", 9, "bold")).grid(row=i, column=0, sticky="w", pady=2)
+            tk.Label(grade, text=valor, bg="white").grid(row=i, column=1, sticky="w", padx=8, pady=2)
+        status = tk.Label(j, text="", bg="white", fg="#1b5e20")
+        status.pack()
+
+        def verificar():
+            status.config(text=self.conexao.pedir("verificar_atualizacao").get("mensagem") or "Pedido enviado.")
+
+        tk.Button(j, text="Verificar atualização", bg=AZUL, fg="white", relief="flat", command=verificar,
+                  padx=12, pady=5).pack(pady=8)
+
+    def janela_acoes(self, ao_fechar=None):
+        estado = self.conexao.pedir("estado")
+        j = self._janela("Control Paper", 360, 400)
+        logado = estado.get("usuario_portal")
+        ativo = estado.get("monitoramento_ativo", True)
+        tk.Label(j, text=f"Usuário: {logado or 'ninguém logado'}", bg="white").pack(pady=(14, 2))
+        tk.Label(j, text="Monitoramento: " + ("Ativo" if ativo else "DESATIVADO"), bg="white",
+                 fg="#1b5e20" if ativo else "#922b21").pack(pady=(0, 10))
+        acoes = [("Últimas impressões", self.detalhes),
+                 ("Fazer logout" if logado else "Fazer login", self._logout if logado else self.login_manual),
+                 ("Desativar monitoramento" if ativo else "Ativar monitoramento", lambda: self._monitoramento(not ativo)),
+                 ("Sobre", self.sobre)]
+        for texto, acao in acoes:
+            tk.Button(j, text=texto, width=28, relief="flat", bg="#eef3fb", command=acao, pady=6).pack(pady=4)
+        if ao_fechar:
+            j.protocol("WM_DELETE_WINDOW", lambda: (j.destroy(), ao_fechar()))
+
+    def _logout(self):
+        self.confirmar_credenciais("Control Paper - Confirmar logout",
+                                   "Digite seu usuário e senha para confirmar o logout (ou de um usuário com papel cliente).",
+                                   "logout")
+
+    def _monitoramento(self, ativar):
+        acao = "reativar" if ativar else "desativar"
+        self.confirmar_credenciais(f"Control Paper - {acao.capitalize()} monitoramento",
+                                   f"Apenas um usuário com papel CLIENTE pode {acao} o monitoramento de impressões.",
+                                   "monitoramento", ativar=ativar)
+
+
+# ============================================================================ bandeja (AppIndicator, se houver)
+def iniciar_bandeja(telas):
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        try:
+            gi.require_version("AyatanaAppIndicator3", "0.1")
+            from gi.repository import AyatanaAppIndicator3 as Indicador
+        except (ValueError, ImportError):
+            gi.require_version("AppIndicator3", "0.1")
+            from gi.repository import AppIndicator3 as Indicador
+        from gi.repository import Gtk
+    except Exception:
+        return False
+
+    def montar():
+        ind = Indicador.Indicator.new("controlpaper", ICONE if os.path.exists(ICONE) else "printer",
+                                      Indicador.IndicatorCategory.APPLICATION_STATUS)
+        ind.set_status(Indicador.IndicatorStatus.ACTIVE)
+        ind.set_title("Control Paper")
+        menu = Gtk.Menu()
+        for texto, acao in (("Abrir Control Paper", telas.janela_acoes), ("Últimas impressões", telas.detalhes),
+                            ("Fazer login", telas.login_manual), ("Sobre", telas.sobre)):
+            item = Gtk.MenuItem(label=texto)
+            item.connect("activate", lambda _w, a=acao: telas.agendar(a))
+            menu.append(item)
+        menu.show_all()
+        ind.set_menu(menu)
+        ind._menu = menu
+        Gtk.main()
+
+    threading.Thread(target=montar, daemon=True, name="bandeja").start()
+    return True
+
+
+# ============================================================================ principal
+def main():
+    if not TEM_TK:
+        print("Control Paper: instale o python3-tk para as telas de login.", file=sys.stderr)
+    telas = None
+
+    def ao_evento(evento):
+        if evento.get("evento") == "aviso":
+            notificar(evento.get("mensagem") or "", evento.get("sucesso", True))
+        elif evento.get("evento") == "pedir_login":
+            if telas:
+                telas.agendar(telas.login_trabalho, evento)
+            else:
+                notificar("Uma impressão precisa de login, mas as telas não estão disponíveis (instale python3-tk).", False)
+
+    conexao = Conexao(ao_evento)
+    threading.Thread(target=conexao.manter, daemon=True, name="conexao").start()
+
+    if "--janela" in sys.argv:
+        if not TEM_TK:
+            return 1
+        conexao.ligado.wait(5)
+        telas = Telas(conexao)
+        telas.iniciar()
+        telas.agendar(telas.janela_acoes, telas.root.destroy)
+        telas.root.mainloop()
+        return 0
+
+    conexao.ligado.wait(10)
+    estado = conexao.pedir("ola", tempo=10) if conexao.ligado.is_set() else {}
+    if estado.get("modo") == "servidor":
+        return 0          # servidor de impressão: não há tela por usuário
+    if TEM_TK:
+        telas = Telas(conexao)
+        telas.iniciar()
+        iniciar_bandeja(telas)
+        telas.root.mainloop()
+    else:
+        threading.Event().wait()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

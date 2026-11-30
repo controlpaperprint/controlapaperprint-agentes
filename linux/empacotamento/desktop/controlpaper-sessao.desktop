@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Control Paper
+Comment=Avisos e login de impressão do Control Paper
+Exec=/usr/bin/controlpaper-sessao
+Icon=/usr/share/controlpaper/controlpaper.png
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5

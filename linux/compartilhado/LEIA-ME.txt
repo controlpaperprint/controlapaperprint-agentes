@@ -1,0 +1,4 @@
+Módulos comuns com o agente Windows, copiados SEM ALTERAÇÃO:
+  politica_impressao.py, snmp_rede.py  -> do agente Windows 1.2.1
+  servidor_nucleo.py, medidor_cor.py   -> do Agente Servidor Windows 1.1.1 (versão mais recente)
+Quando mudarem no Windows, copie a nova versão para cá (mesma regra de cota, cor e SNMP).

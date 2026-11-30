@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Control Paper
+GenericName=Controle de impressão
+Comment=Entrar, ver o histórico e o status da impressão
+Exec=/usr/bin/controlpaper-sessao --janela
+Icon=/usr/share/controlpaper/controlpaper.png
+Terminal=false
+Categories=Office;Utility;
+Keywords=impressão;impressora;print;cota;
