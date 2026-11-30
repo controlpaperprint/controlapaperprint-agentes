@@ -56,18 +56,20 @@ jobs:
           pip install --quiet -r linux/requirements-linux.txt
           python linux/testes/teste_unidade.py
 
-  # --------------------------------------------------------------------------- 2. build (glibc 2.31: roda no Ubuntu 22.04+, Debian 11+, RHEL/Rocky 9+, Fedora)
+  # --------------------------------------------------------------------------- 2. build no Rocky Linux 9 (glibc 2.34, suporte até 2032)
+  #   o pacote roda no Ubuntu 22.04+, Debian 12+, RHEL/Rocky/Alma 9+ e Fedora
   build:
     name: Gerar .deb e .rpm
     needs: conferir
     runs-on: ubuntu-24.04
-    container: python:3.12-slim-bullseye
+    container: rockylinux:9
     environment: pacotes-linux
     steps:
       - name: Ferramentas do build
         run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends git ca-certificates curl gnupg xz-utils binutils >/dev/null
+          dnf install -y -q --setopt=install_weak_deps=False \
+            python3.12 python3.12-pip git tar gzip xz binutils gnupg2 findutils which >/dev/null
+          python3.12 --version
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - name: Instalar nfpm (versão fixa, SHA-256 conferido)
@@ -109,7 +111,8 @@ jobs:
         run: |
           [ -n "$CP_AGENT_SECRET" ] || { echo "::error::Secret CP_AGENT_SECRET não cadastrado"; exit 1; }
           if [ -f "$RUNNER_TEMP/chave.asc" ]; then export NFPM_RPM_KEY_FILE="$RUNNER_TEMP/chave.asc"; fi
-          bash linux/build_linux.sh
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          PYTHON=python3.12 bash linux/build_linux.sh
       - name: Assinar (.asc) e somas SHA-256
         if: steps.gpg.outputs.tem == '1'
         env:
