@@ -1,0 +1,229 @@
+# =============================================================================
+# Control Paper - agente Linux: testa, gera .deb/.rpm assinados e publica.
+#
+# Dispara:
+#   - tag  linux-v1.0.0  (git tag linux-v1.0.0 && git push --tags, ou "Create release" no site)
+#   - manual (aba Actions > Agente Linux > Run workflow): só gera os pacotes, sem Release
+#
+# Secrets (Settings > Secrets and variables > Actions):
+#   CP_AGENT_SECRET          OBRIGATÓRIO: o mesmo AGENT_SECRET da Vercel (o que o agente Windows já usa)
+#   CP_GPG_CHAVE_PRIVADA     opcional: chave GPG privada (ASCII armor). Sem ela os pacotes saem
+#   CP_GPG_SENHA             sem assinatura e a atualização automática do Linux fica desligada.
+# =============================================================================
+name: Agente Linux
+
+on:
+  push:
+    tags: ["linux-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agente-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NFPM_VERSAO: "2.43.0"
+  NFPM_SHA256: "a80d5f724ed70b192ffa8a2bde469c013cef559c8afa3441eb51dd9a918beb6b"
+
+jobs:
+  # --------------------------------------------------------------------------- 1. conferências rápidas
+  conferir:
+    name: Conferir código
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Compilar (sintaxe) os módulos Python
+        run: |
+          python -m py_compile linux/controlpaper_linux/*.py linux/controlpaper_main.py linux/compartilhado/*.py
+          python -m py_compile linux/sessao/controlpaper-sessao
+      - name: ShellCheck dos scripts do pacote
+        run: shellcheck -s sh linux/empacotamento/scripts/*.sh && shellcheck linux/build_linux.sh
+      - name: Nenhum segredo no repositório
+        run: |
+          if git ls-files | grep -Ei '(segredos_build\.py|\.pem$|\.pfx$|\.p12$|chave.*privada)'; then
+            echo "::error::Arquivo de segredo versionado. Remova do repositório."; exit 1; fi
+          if grep -rIl --exclude-dir=.git --exclude-dir=.github -E 'ControlPaperAgent2026Seguro|BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY' . ; then
+            echo "::error::Segredo antigo ou chave privada no código."; exit 1; fi
+      - name: Testes de unidade
+        run: |
+          sudo apt-get install -y -qq ghostscript gnupg >/dev/null
+          pip install --quiet -r linux/requirements-linux.txt
+          python linux/testes/teste_unidade.py
+
+  # --------------------------------------------------------------------------- 2. build (glibc 2.31: roda no Ubuntu 22.04+, Debian 11+, RHEL/Rocky 9+, Fedora)
+  build:
+    name: Gerar .deb e .rpm
+    needs: conferir
+    runs-on: ubuntu-24.04
+    container: python:3.12-slim-bullseye
+    environment: pacotes-linux
+    steps:
+      - name: Ferramentas do build
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates curl gnupg xz-utils binutils >/dev/null
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Instalar nfpm (versão fixa, SHA-256 conferido)
+        run: |
+          curl -sSfL -o /tmp/nfpm.tgz "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSAO}/nfpm_${NFPM_VERSAO}_Linux_x86_64.tar.gz"
+          echo "${NFPM_SHA256}  /tmp/nfpm.tgz" | sha256sum -c -
+          tar -xzf /tmp/nfpm.tgz -C /usr/local/bin nfpm
+      - name: Versão
+        id: versao
+        run: |
+          V="$(sed -n 's/^VERSAO_AGENTE *= *"\([0-9.]*\)".*/\1/p' linux/controlpaper_linux/config.py)"
+          case "$GITHUB_REF" in
+            refs/tags/linux-v*)
+              T="${GITHUB_REF#refs/tags/linux-v}"
+              [ "$T" = "$V" ] || { echo "::error::A tag (linux-v$T) não bate com VERSAO_AGENTE ($V) do config.py"; exit 1; } ;;
+          esac
+          echo "versao=$V" >> "$GITHUB_OUTPUT"
+      - name: Importar a chave de assinatura (se cadastrada)
+        id: gpg
+        env:
+          CP_GPG_CHAVE_PRIVADA: ${{ secrets.CP_GPG_CHAVE_PRIVADA }}
+        run: |
+          if [ -z "$CP_GPG_CHAVE_PRIVADA" ]; then
+            echo "::warning::Sem CP_GPG_CHAVE_PRIVADA: pacotes sem assinatura; atualização automática do Linux desligada."
+            echo "tem=0" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"; install -d -m 0700 "$GNUPGHOME"
+          umask 077
+          printf '%s\n' "$CP_GPG_CHAVE_PRIVADA" > "$RUNNER_TEMP/chave.asc"
+          gpg --batch --quiet --import "$RUNNER_TEMP/chave.asc"
+          # a chave PÚBLICA vai dentro do pacote (o atualizador confere com ela)
+          gpg --batch --export > linux/empacotamento/controlpaper-pacotes.gpg
+          gpg --batch --list-keys --keyid-format long
+          echo "tem=1" >> "$GITHUB_OUTPUT"
+      - name: Build
+        env:
+          CP_AGENT_SECRET: ${{ secrets.CP_AGENT_SECRET }}
+          NFPM_RPM_PASSPHRASE: ${{ secrets.CP_GPG_SENHA }}
+        run: |
+          [ -n "$CP_AGENT_SECRET" ] || { echo "::error::Secret CP_AGENT_SECRET não cadastrado"; exit 1; }
+          if [ -f "$RUNNER_TEMP/chave.asc" ]; then export NFPM_RPM_KEY_FILE="$RUNNER_TEMP/chave.asc"; fi
+          bash linux/build_linux.sh
+      - name: Assinar (.asc) e somas SHA-256
+        if: steps.gpg.outputs.tem == '1'
+        env:
+          CP_GPG_SENHA: ${{ secrets.CP_GPG_SENHA }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          cd linux/dist
+          for f in ./*.deb ./*.rpm SHA256SUMS; do
+            printf '%s' "$CP_GPG_SENHA" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+              --armor --detach-sign -o "$f.asc" "$f"
+            gpgv --keyring "$GITHUB_WORKSPACE/linux/empacotamento/controlpaper-pacotes.gpg" "$f.asc" "$f"
+          done
+          gpg --batch --armor --export > controlpaper-pacotes.asc
+          ls -la
+      - name: Apagar a chave privada do runner
+        if: always()
+        run: |
+          shred -u "$RUNNER_TEMP/chave.asc" 2>/dev/null || rm -f "$RUNNER_TEMP/chave.asc"
+          rm -rf "$RUNNER_TEMP/gnupg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacotes-linux-${{ steps.versao.outputs.versao }}
+          path: |
+            linux/dist/*.deb
+            linux/dist/*.rpm
+            linux/dist/*.asc
+            linux/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
+
+  # --------------------------------------------------------------------------- 3. instala de verdade em cada distribuição
+  instalar:
+    name: Instalar em ${{ matrix.imagem }}
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        imagem: ["ubuntu:22.04", "ubuntu:24.04", "debian:12", "rockylinux:9", "fedora:latest"]
+    container: ${{ matrix.imagem }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pacotes-linux-${{ needs.build.outputs.versao }}
+          path: pacotes
+      - name: Instalar o pacote
+        run: |
+          cd pacotes
+          if command -v apt-get >/dev/null; then
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./*.deb
+          else
+            if [ -f controlpaper-pacotes.asc ]; then rpm --import controlpaper-pacotes.asc; fi
+            rpm -K ./*.rpm || echo "::warning::rpm -K não validou a assinatura interna do .rpm (a conferência que vale é a do .asc pelo gpgv)"
+            dnf install -y -q ./*.rpm
+          fi
+      - name: Conferir a instalação
+        run: |
+          set -x
+          controlpaper versao | grep -F "${{ needs.build.outputs.versao }}"
+          getent passwd controlpaper
+          id -nG controlpaper | grep -qw lp
+          test -f /usr/lib/systemd/system/controlpaper.service
+          test -x /usr/bin/controlpaper-sessao
+          test "$(stat -c %a /etc/controlpaper)" = 755
+          grep -q '^MODO=estacao' /etc/controlpaper/agente.conf
+          python3 -m py_compile /usr/bin/controlpaper-sessao
+          # CUPS: sobe o cupsd no contêiner e aplica a política
+          (cupsd || /usr/sbin/cupsd) && sleep 2
+          controlpaper cups-configurar
+          grep -q '>>> controlpaper' /etc/cups/cupsd.conf
+          controlpaper diagnostico || true
+      - name: Remover e conferir que o CUPS voltou ao padrão
+        run: |
+          if command -v apt-get >/dev/null; then
+            DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq controlpaper
+          else
+            dnf remove -y -q controlpaper
+          fi
+          if grep -q '>>> controlpaper' /etc/cups/cupsd.conf; then echo "::error::política ficou no CUPS"; exit 1; fi
+          if test -e /opt/controlpaper/controlpaper; then echo "::error::binário ficou no disco"; exit 1; fi
+
+  # --------------------------------------------------------------------------- 4. Release (só com tag)
+  publicar:
+    name: Publicar Release
+    if: startsWith(github.ref, 'refs/tags/linux-v')
+    needs: [build, instalar]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pacotes-linux-${{ needs.build.outputs.versao }}
+          path: pacotes
+      - name: Criar Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSAO: ${{ needs.build.outputs.versao }}
+        run: |
+          cd pacotes
+          {
+            echo "Agente Control Paper para Linux $VERSAO"
+            echo
+            echo "Instalar: sudo apt install ./controlpaper_${VERSAO}-1_amd64.deb  ou  sudo dnf install ./controlpaper-${VERSAO}-1.x86_64.rpm"
+            echo
+            echo "Publicar no portal: Admin > Versões > Linux (URL do arquivo no Storage, SHA-256 abaixo e URL do .asc)."
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > notas.md
+          shopt -s nullglob
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Agente Linux $VERSAO" --notes-file notas.md ./*.deb ./*.rpm ./*.asc SHA256SUMS
